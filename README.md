@@ -114,7 +114,7 @@ python_app()
     ENV UV_LINK_MODE=copy
     COPY pyproject.toml .
     COPY uv.lock .
-    RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project
+    RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-workspace
     COPY . .
     RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
     FROM python:3.13-slim
@@ -136,7 +136,7 @@ python_app(pkgs=['libpq-dev', 'curl'], vols=['/app/data'], healthcheck='/health'
     ENV UV_LINK_MODE=copy
     COPY pyproject.toml .
     COPY uv.lock .
-    RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project
+    RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-workspace
     COPY . .
     RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
     FROM python:3.13-slim
@@ -160,10 +160,9 @@ fasthtml_app()
     FROM python:3.13-slim
     WORKDIR /app
     RUN pip install uv
-    COPY pyproject.toml .
+    COPY . .
     RUN uv sync --no-dev
     ENV PATH=/app/.venv/bin:$PATH
-    COPY . .
     EXPOSE 5001
     CMD ["python", "app.py"]
 
@@ -274,14 +273,14 @@ The `api` service below passes a [`Dockerfile`](https://vedicreader.github.io/do
 ``` python
 dc = (Compose()
     .svc('web',  image='nginx', ports={80: 80}, networks=['backend'])
-    .svc('api',  build=python_app().save(), ports={8000: 8000},
+    .svc('api',  build=python_app().save(tdir/'Dockerfile'), ports={8000: 8000},
          env={'DATABASE_URL': 'postgresql://db/app'},
          depends_on=['db'], networks=['backend'])
     .svc('db',   image='postgres:16',
          env={'POSTGRES_PASSWORD': 'secret'},
          volumes={'pgdata': '/var/lib/postgresql/data'})
     .network('backend')
-    .volume('pgdata')).save()
+    .volume('pgdata')).save(tdir/'docker-compose.yml')
 dc
 ```
 

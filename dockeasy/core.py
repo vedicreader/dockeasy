@@ -119,7 +119,7 @@ class Dockerfile(L):
     def __repr__(self): return str(self)
 
     def save(self, path:Path=Path('Dockerfile')):
-        Path(path).mk_write(str(self))
+        Path(path).mk_write(str(self)+'\n')
         return self
 
 # %% ../nbs/00_core.ipynb #whnvww0xy2b
@@ -280,10 +280,10 @@ class Compose(L):
 # %% ../nbs/00_core.ipynb #f56e4e9f534ac2ca
 @patch
 def uv_deps(self:Dockerfile, lock=True, bytecode=False):
-	'Install uv with pip and sync only the dependencies, from `uv.lock` with `--frozen` when `lock`, so the layer survives code changes.'
+	'Install uv with pip and sync only the dependencies, from `uv.lock` with `--frozen` when `lock`, skipping the project and every workspace member.'
 	df = self.run('pip install uv').copy('pyproject.toml', '.')
 	if lock: df = df.copy('uv.lock', '.')
-	return df.run(f'uv sync{" --frozen" if lock else ""} --no-dev --no-install-project' + (' --compile-bytecode' if bytecode else ''))
+	return df.run(f'uv sync{" --frozen" if lock else ""} --no-dev --no-install-workspace' + (' --compile-bytecode' if bytecode else ''))
 
 @patch
 def uv_project(self:Dockerfile, lock=True, wd='/app', compile=None):
@@ -294,15 +294,13 @@ def uv_project(self:Dockerfile, lock=True, wd='/app', compile=None):
 
 @patch
 def inst_uv(self:Dockerfile, req=False, wd='/app', lock=False, bytecode=False, deps_first=False, mid=None, compile=None):
-	'Install uv with pip and sync the project into a `.venv`, or install `requirements.txt` into the system Python with `req=True`.'
+	'Install uv with pip, copy the project and sync it into a `.venv`, or install `requirements.txt` into the system Python with `req=True`; `deps_first` syncs the dependencies in an earlier layer.'
 	if req: return self.run('pip install uv').copy('requirements.txt', '.').run('uv pip install --system -r requirements.txt')
 	if deps_first:
 		df = self.uv_deps(lock, bytecode)
 		for c in listify(mid): df = df.run(c)
 		return df.uv_project(lock, wd, compile)
-	df = self.run('pip install uv').copy('pyproject.toml', '.')
-	if lock: df = df.copy('uv.lock', '.')
-	return df.run(f'uv sync{" --frozen" if lock else ""} --no-dev' + (' --compile-bytecode' if bytecode else '')).env('PATH', f'{wd}/.venv/bin:$PATH')
+	return self.run('pip install uv').copy('.', '.').run(f'uv sync{" --frozen" if lock else ""} --no-dev' + (' --compile-bytecode' if bytecode else '')).env('PATH', f'{wd}/.venv/bin:$PATH')
 
 @patch
 def with_uv(self:Dockerfile, uv_image, image, workdir):
@@ -310,7 +308,7 @@ def with_uv(self:Dockerfile, uv_image, image, workdir):
 	return (self.from_(uv_image, as_='builder').workdir(workdir)
 			.env('UV_COMPILE_BYTECODE', '1').env('UV_LINK_MODE', 'copy')
 			.copy('pyproject.toml', '.').copy('uv.lock', '.')
-			.run_mount('uv sync --frozen --no-dev --no-install-project', target='/root/.cache/uv')
+			.run_mount('uv sync --frozen --no-dev --no-install-workspace', target='/root/.cache/uv')
 			.copy('.', '.').run_mount('uv sync --frozen --no-dev', target='/root/.cache/uv')
 			.from_(image).workdir(workdir))
 
@@ -325,9 +323,26 @@ def _probe(port, path, pkgs=None):
     u = f'http://localhost:{port}{path}'
     return f'curl -f {u}' if 'curl' in listify(pkgs) else ['python', '-c', f"import urllib.request; urllib.request.urlopen('{u}', timeout=4)"]
 
-def python_app(port=8000, cmd=None, im='python:3.13-slim', wd='/app', pkgs=None,
-    vols=None, multistage=True, uv_image='ghcr.io/astral-sh/uv:python3.13-bookworm', healthcheck=None, req=False,
-    lock=False, bytecode=False, ports=1, pre=None, mid=None, compile=None):
+def python_app(
+    port=8000,
+    cmd=None,
+    im='python:3.13-slim',
+    wd='/app',
+    pkgs=None,
+    vols=None,
+    multistage=True,
+    uv_image='ghcr.io/astral-sh/uv:python3.13-bookworm',
+    healthcheck=None,
+    req=False,
+    lock=False,
+    bytecode=False,
+    ports=1,
+    pre=None, # shell commands to run after the apt packages and before the install
+    mid=None, # shell commands to run between the dependency layer and the project copy, with `multistage=False, lock=True`
+    compile=None,
+    env:dict=None, # `ENV` lines to set after the install, as `{name: value}`
+    post=None # shell commands to run after the install and after `env`
+):
     'Return a Dockerfile for a uv-managed Python app: a uv build stage and a slim runtime by default, or one stage with `multistage=False`.'
     if multistage:
         df = Dockerfile().with_uv(uv_image, im, wd).copy(wd, wd, from_='builder').env('PATH', f'{wd}/.venv/bin:$PATH').packages(*listify(pkgs))
@@ -336,7 +351,9 @@ def python_app(port=8000, cmd=None, im='python:3.13-slim', wd='/app', pkgs=None,
         df = Dockerfile().from_(im).workdir(wd).packages(*listify(pkgs))
         for c in listify(pre): df = df.run(c)
         df = df.inst_uv(req=req, wd=wd, lock=lock, bytecode=bytecode, deps_first=lock and not req, mid=mid, compile=compile)
-        if req or not lock: df = df.copy('.', '.')
+        if req: df = df.copy('.', '.')
+    for k, v in (env or {}).items(): df = df.env(k, v)
+    for c in listify(post): df = df.run(c)
     if vols: df = df.run('mkdir -p ' + ' '.join(listify(vols)))
     if healthcheck: df = df.healthcheck(_probe(port, healthcheck, pkgs), i='30s', t='5s', r='3')
     _cmd = cmd or ['python', 'main.py']
@@ -350,7 +367,7 @@ def fastapi_react(port=8000, node_version='20', frontend_dir='frontend', build_d
           .workdir('/build').copy(f'{frontend_dir}/package*.json', '.')
           .run('npm ci').copy(frontend_dir, '.').run('npm run build'))
     if multistage: df = df.with_uv(uv_image, image, '/app').copy('/app', '/app', from_='builder').env('PATH', '/app/.venv/bin:$PATH').packages(*listify(pkgs))
-    else: df = df.from_(image).workdir('/app').packages(*listify(pkgs)).inst_uv(wd='/app').copy('.', '.')
+    else: df = df.from_(image).workdir('/app').packages(*listify(pkgs)).inst_uv(wd='/app')
     df = df.copy(f'/build/{build_dir}', '/app/static', from_='frontend')
     if healthcheck: df = df.healthcheck(_probe(port, healthcheck, pkgs), i='30s', t='5s', r='3')
     return df.expose(port).cmd(['uvicorn', 'main:app', '--host', '0.0.0.0', f'--port={port}'])
@@ -385,19 +402,20 @@ def node_app(port=3000, node_version='20', cmd=None, build_cmd='npm run build', 
 
 fasthtml_app = bind(python_app, port=5001, cmd=['python', 'app.py'], multistage=False)
 
-def detect_app(path='.', multistage=True, **kw):
-    'Pick a builder from the files in `path` and return its Dockerfile; extra keywords go to that builder.'
+def detect_app(path='.', multistage=None, **kw):
+    'Pick a builder from the files in `path` and return its Dockerfile; extra keywords go to that builder, and `multistage` goes to it only when set.'
     p = Path(path)
+    ms = {} if multistage is None else dict(multistage=multistage)
     has = lambda f: (p/f).exists()
     read = lambda f: (p/f).read_text().lower() if has(f) else ''
     pyp, req= has('pyproject.toml'), has('requirements.txt')
     has_py = pyp or req
     if has('Cargo.toml'): return rust_app(**kw)
     if has('go.mod'): return go_app(**kw)
-    if has('package.json') and has_py: return fastapi_react(multistage=multistage, **kw)
+    if has('package.json') and has_py: return fastapi_react(**ms, **kw)
     if has('package.json'): return node_app(**kw)
-    if pyp and 'python-fasthtml' in read('pyproject.toml'): return fasthtml_app(multistage=multistage, **kw)
-    if pyp: return python_app(multistage=multistage, **kw)
+    if pyp and 'python-fasthtml' in read('pyproject.toml'): return fasthtml_app(**ms, **kw)
+    if pyp: return python_app(**ms, **kw)
     if req: return python_app(multistage=False, req=True, **kw)
     raise ValueError(f'Cannot detect project type in {path!r}')
 

@@ -2,6 +2,15 @@
 
 <!-- do not remove -->
 
+## 0.0.14
+- `uv_deps` and `with_uv` sync the dependency layer with `--no-install-workspace`. They used `--no-install-project`, so a uv workspace member broke the build before its code was copied.
+- `inst_uv` without `deps_first` copies the whole project before `uv sync`. It copied only `pyproject.toml` and `uv.lock`, so a packaged project failed to install.
+- `python_app` takes `env`, a dict of `ENV` lines, and `post`, shell commands that run after the install.
+- `detect_app` passes `multistage` to the builder only when the caller sets it. It always passed `True`, so `fasthtml_app` got two stages.
+- `Dockerfile.save` ends the file with a newline.
+- `notebook` moves from the runtime dependencies to the dev group.
+- The README examples write their Dockerfile and Compose file to a temporary folder. `nbdev-test` overwrote `nbs/Dockerfile` and `nbs/docker-compose.yml`.
+
 ## 0.0.13
 - `secret_set` with no keychain writes the value to the `.env` file with mode `0600` and issues a `UserWarning` that names the file. It raised `RuntimeError`, so a Linux desktop with no Secret Service could not store a secret.
 - `secret_set` returns where the value went, as `{'keychain': bool, 'file': path or None}`. It returned `True`.
