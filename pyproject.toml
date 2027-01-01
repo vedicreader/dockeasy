@@ -26,9 +26,9 @@ dependencies = [
 Repository = "https://github.com/vedicreader/dockeasy"
 Documentation = "https://vedicreader.github.io/dockeasy/"
 
-[project.entry-points.nbdev]
-dockeasy = "dockeasy._modidx:d"
 
+[project.entry-points.fastship]
+dockeasy = "dockeasy._modidx:d"
 [tool.hatch.version]
 path = "dockeasy/__init__.py"
 
@@ -42,10 +42,17 @@ include = [
     "/pyproject.toml",
 ]
 
-[tool.nbdev]
-
+[tool.fastship]
+ship-path = "nbs"
+math = "dollars"
+title = "dockeasy"
+site-url = "https://vedicreader.github.io/dockeasy"
+description = "docker made easy"
+open-graph = true
+twitter-card = true
+toc = true
 [dependency-groups]
 dev = [
-    "nbdev>=3.0.12",
+    "fastship>=0.1.56; python_version >= '3.11'",
     "notebook>=7.6.6",
 ]
